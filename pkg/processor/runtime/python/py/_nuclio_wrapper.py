@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import argparse
+import asyncio
 import json
 import logging
 import re
@@ -61,6 +62,8 @@ class Wrapper(object):
         # holds the function that will be called
         self._entrypoint = self._load_entrypoint_from_handler(handler)
 
+        self._is_entrypoint_coroutine = asyncio.iscoroutinefunction(self._entrypoint)
+
         # connect to processor
         self._processor_sock = self._connect_to_processor()
 
@@ -74,7 +77,7 @@ class Wrapper(object):
         self._event_deserializer_kind = self._resolve_event_deserializer_kind()
 
         # get handler module
-        entrypoint_module = sys.modules[self._entrypoint.__module__]
+        self._entrypoint_module = sys.modules[self._entrypoint.__module__]
 
         # create a context with logger and platform
         self._context = nuclio_sdk.Context(self._logger,
@@ -85,40 +88,44 @@ class Wrapper(object):
         # replace the default output with the process socket
         self._logger.set_handler('default', self._processor_sock_wfile, nuclio_sdk.logger.JSONFormatter())
 
+    async def serve_requests(self, num_requests=None):
+        """Read event from socket, send out reply"""
+
         # call init context
-        if hasattr(entrypoint_module, 'init_context'):
+        if hasattr(self._entrypoint_module, 'init_context'):
             try:
-                getattr(entrypoint_module, 'init_context')(self._context)
+                init_context = getattr(self._entrypoint_module, 'init_context')
+                init_context_result = getattr(self._entrypoint_module, 'init_context')(self._context)
+                if asyncio.iscoroutinefunction(init_context):
+                    await init_context_result
+
             except:
                 self._logger.error('Exception raised while running init_context')
                 raise
 
         # indicate that we're ready
-        self._write_packet_to_processor('s')
-
-    def serve_requests(self, num_requests=None):
-        """Read event from socket, send out reply"""
+        await self._write_packet_to_processor('s')
 
         while True:
 
             try:
 
                 # resolve event message length
-                event_message_length = self._resolve_event_message_length()
+                event_message_length = await self._resolve_event_message_length()
 
                 # resolve event message
-                event_message = self._resolve_event(event_message_length)
+                event_message = await self._resolve_event(event_message_length)
 
                 # instantiate event message
                 event = nuclio_sdk.Event.deserialize(event_message, kind=self._event_deserializer_kind)
 
                 try:
-                    self._handle_event(event)
+                    await self._handle_event(event)
                 except BaseException as exc:
-                    self._on_handle_event_error(exc)
+                    await self._on_handle_event_error(exc)
 
             except WrapperFatalException as exc:
-                self._on_serving_error(exc)
+                await self._on_serving_error(exc)
 
                 # explode
                 self._shutdown(error_code=1)
@@ -127,10 +134,10 @@ class Wrapper(object):
 
                 # reset unpacker to avoid consecutive errors
                 self._unpacker = self._resolve_unpacker()
-                self._on_serving_error(exc)
+                await self._on_serving_error(exc)
 
             except Exception as exc:
-                self._on_serving_error(exc)
+                await self._on_serving_error(exc)
 
             # for testing, we can ask wrapper to only read a set number of requests
             if num_requests is not None and num_requests != 0:
@@ -182,6 +189,7 @@ class Wrapper(object):
 
     def _connect_to_processor(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setblocking(False)
 
         for _ in range(timeout):
             try:
@@ -197,16 +205,15 @@ class Wrapper(object):
 
         raise RuntimeError('Failed to connect to {0} in given timeframe'.format(self._socket_path))
 
-    def _write_packet_to_processor(self, body):
-        self._processor_sock_wfile.write(body + '\n')
-        self._processor_sock_wfile.flush()
+    async def _write_packet_to_processor(self, body):
+        await asyncio.get_event_loop().sock_sendall(self._processor_sock, (body + '\n').encode('utf8'))
 
-    def _resolve_event_message_length(self):
+    async def _resolve_event_message_length(self):
 
         # used for the first message, to determine the body size
         int_buf = bytearray(4)
 
-        should_be_four = self._processor_sock.recv_into(int_buf, 4)
+        should_be_four = await asyncio.get_running_loop().sock_recv_into(self._processor_sock, int_buf)
 
         # client disconnect
         if should_be_four != 4:
@@ -222,12 +229,12 @@ class Wrapper(object):
 
         return bytes_to_read
 
-    def _resolve_event(self, event_bytes_length):
+    async def _resolve_event(self, event_bytes_length):
 
         cumulative_bytes_read = 0
         while cumulative_bytes_read < event_bytes_length:
             bytes_to_read_now = event_bytes_length - cumulative_bytes_read
-            bytes_read = self._processor_sock.recv(bytes_to_read_now)
+            bytes_read = await asyncio.get_running_loop().sock_recv(self._processor_sock, bytes_to_read_now)
 
             if not bytes_read:
                 raise WrapperFatalException('Client disconnected')
@@ -237,20 +244,20 @@ class Wrapper(object):
 
         return next(self._unpacker)
 
-    def _on_serving_error(self, exc):
-        self._log_and_response_error(exc, 'Exception caught while serving')
+    async def _on_serving_error(self, exc):
+        await self._log_and_response_error(exc, 'Exception caught while serving')
 
-    def _on_handle_event_error(self, exc):
-        self._log_and_response_error(exc, 'Exception caught in handler')
+    async def _on_handle_event_error(self, exc):
+        await self._log_and_response_error(exc, 'Exception caught in handler')
 
-    def _log_and_response_error(self, exc, error_message):
+    async def _log_and_response_error(self, exc, error_message):
         encoded_error_response = '{0} - "{1}": {2}'.format(error_message,
                                                            exc,
                                                            traceback.format_exc())
         self._logger.error_with(error_message, exc=str(exc), traceback=traceback.format_exc())
-        self._write_response_error(encoded_error_response or error_message)
+        await self._write_response_error(encoded_error_response or error_message)
 
-    def _write_response_error(self, body):
+    async def _write_response_error(self, body):
         try:
             encoded_response = self._json_encoder.encode({
                 'body': body,
@@ -260,23 +267,25 @@ class Wrapper(object):
             })
 
             # try write the formatted exception back to processor
-            self._write_packet_to_processor('r' + encoded_response)
+            await self._write_packet_to_processor('r' + encoded_response)
         except Exception as exc:
             print('Failed to write message to processor after serving error detected, is socket open?\n'
                   'Exception: {0}'.format(str(exc)))
 
-    def _handle_event(self, event):
+    async def _handle_event(self, event):
 
         # take call time
         start_time = time.time()
 
         # call the entrypoint
         entrypoint_output = self._entrypoint(self._context, event)
+        if self._is_entrypoint_coroutine:
+            entrypoint_output = await entrypoint_output
 
         # measure duration, set to minimum float in case execution was too fast
         duration = time.time() - start_time or sys.float_info.min
 
-        self._write_packet_to_processor('m' + json.dumps({'duration': duration}))
+        await self._write_packet_to_processor('m' + json.dumps({'duration': duration}))
 
         response = nuclio_sdk.Response.from_entrypoint_output(self._json_encoder.encode,
                                                               entrypoint_output)
@@ -285,7 +294,7 @@ class Wrapper(object):
         encoded_response = self._json_encoder.encode(response)
 
         # write response to the socket
-        self._write_packet_to_processor('r' + encoded_response)
+        await self._write_packet_to_processor('r' + encoded_response)
 
     def _shutdown(self, error_code=0):
         print('Shutting down')
@@ -353,6 +362,8 @@ def run_wrapper():
     # bind worker_id to the logger
     root_logger.bind(worker_id=args.worker_id)
 
+    print(f'!!! handler={args.handler}')
+
     try:
 
         # create a new wrapper
@@ -373,8 +384,7 @@ def run_wrapper():
 
         raise SystemExit(1)
 
-    # register the function @ the wrapper
-    wrapper_instance.serve_requests()
+    asyncio.run(wrapper_instance.serve_requests())
 
 
 if __name__ == '__main__':

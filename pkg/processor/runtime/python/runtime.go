@@ -129,7 +129,7 @@ func (py *python) getHandler() string {
 func (py *python) getWrapperScriptPath() string {
 	scriptPath := os.Getenv("NUCLIO_PYTHON_WRAPPER_PATH")
 	if len(scriptPath) == 0 {
-		return "/opt/nuclio/_nuclio_wrapper.py"
+		return "pkg/processor/runtime/python/py/_nuclio_wrapper.py"
 	}
 
 	return scriptPath
