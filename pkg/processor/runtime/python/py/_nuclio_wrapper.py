@@ -106,8 +106,6 @@ class Wrapper(object):
         # indicate that we're ready
         self._write_packet_to_processor('s')
 
-        self._loop = asyncio.get_running_loop()
-
         import cProfile
         pr = cProfile.Profile()
         pr.enable()
@@ -198,7 +196,6 @@ class Wrapper(object):
 
     def _connect_to_processor(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.setblocking(False)
 
         for _ in range(timeout):
             try:
