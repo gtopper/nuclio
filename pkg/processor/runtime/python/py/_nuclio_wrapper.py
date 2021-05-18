@@ -106,6 +106,8 @@ class Wrapper(object):
         # indicate that we're ready
         await self._write_packet_to_processor('s')
 
+        self._loop = asyncio.get_running_loop()
+
         while True:
 
             try:
@@ -213,7 +215,7 @@ class Wrapper(object):
         # used for the first message, to determine the body size
         int_buf = bytearray(4)
 
-        should_be_four = await asyncio.get_running_loop().sock_recv_into(self._processor_sock, int_buf)
+        should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
 
         # client disconnect
         if should_be_four != 4:
@@ -234,7 +236,7 @@ class Wrapper(object):
         cumulative_bytes_read = 0
         while cumulative_bytes_read < event_bytes_length:
             bytes_to_read_now = event_bytes_length - cumulative_bytes_read
-            bytes_read = await asyncio.get_running_loop().sock_recv(self._processor_sock, bytes_to_read_now)
+            bytes_read = await self._loop.sock_recv(self._processor_sock, bytes_to_read_now)
 
             if not bytes_read:
                 raise WrapperFatalException('Client disconnected')
