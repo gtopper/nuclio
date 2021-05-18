@@ -120,10 +120,10 @@ class Wrapper(object):
             try:
 
                 # resolve event message length
-                event_message_length = self._resolve_event_message_length()
+                event_message_length = await self._resolve_event_message_length()
 
                 # resolve event message
-                event_message = self._resolve_event(event_message_length)
+                event_message = await self._resolve_event(event_message_length)
 
                 # instantiate event message
                 event = nuclio_sdk.Event.deserialize(event_message, kind=self._event_deserializer_kind)
