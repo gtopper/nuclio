@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import argparse
+import asyncio
 import json
 import logging
 import re
@@ -96,7 +97,7 @@ class Wrapper(object):
         # indicate that we're ready
         self._write_packet_to_processor('s')
 
-    def serve_requests(self, num_requests=None):
+    async def serve_requests(self, num_requests=None):
         """Read event from socket, send out reply"""
 
         while True:
@@ -373,8 +374,7 @@ def run_wrapper():
 
         raise SystemExit(1)
 
-    # register the function @ the wrapper
-    wrapper_instance.serve_requests()
+    asyncio.run(wrapper_instance.serve_requests())
 
 
 if __name__ == '__main__':
