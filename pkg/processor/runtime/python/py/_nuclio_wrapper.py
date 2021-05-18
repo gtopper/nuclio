@@ -208,7 +208,8 @@ class Wrapper(object):
         raise RuntimeError('Failed to connect to {0} in given timeframe'.format(self._socket_path))
 
     async def _write_packet_to_processor(self, body):
-        await asyncio.get_event_loop().sock_sendall(self._processor_sock, (body + '\n').encode('utf8'))
+        self._processor_sock_wfile.write(body + '\n')
+        self._processor_sock_wfile.flush()
 
     async def _resolve_event_message_length(self):
 
