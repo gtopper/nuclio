@@ -106,6 +106,8 @@ class Wrapper(object):
         # indicate that we're ready
         self._write_packet_to_processor('s')
 
+        self._loop = asyncio.get_running_loop()
+
         import cProfile
         pr = cProfile.Profile()
         pr.enable()
@@ -196,6 +198,7 @@ class Wrapper(object):
 
     def _connect_to_processor(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.setblocking(False)
 
         for _ in range(timeout):
             try:
@@ -215,12 +218,12 @@ class Wrapper(object):
         self._processor_sock_wfile.write(body + '\n')
         self._processor_sock_wfile.flush()
 
-    def _resolve_event_message_length(self):
+    async def _resolve_event_message_length(self):
 
         # used for the first message, to determine the body size
         int_buf = bytearray(4)
 
-        should_be_four = self._processor_sock.recv_into(int_buf, 4)
+        should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
 
         # client disconnect
         if should_be_four != 4:
@@ -236,12 +239,12 @@ class Wrapper(object):
 
         return bytes_to_read
 
-    def _resolve_event(self, event_bytes_length):
+    async def _resolve_event(self, event_bytes_length):
 
         cumulative_bytes_read = 0
         while cumulative_bytes_read < event_bytes_length:
             bytes_to_read_now = event_bytes_length - cumulative_bytes_read
-            bytes_read = self._processor_sock.recv(bytes_to_read_now)
+            bytes_read = await self._loop.sock_recv(self._processor_sock, bytes_to_read_now)
 
             if not bytes_read:
                 raise WrapperFatalException('Client disconnected')
