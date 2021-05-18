@@ -106,24 +106,15 @@ class Wrapper(object):
         # indicate that we're ready
         self._write_packet_to_processor('s')
 
-        self._loop = asyncio.get_running_loop()
-
-        import cProfile
-        pr = cProfile.Profile()
-        pr.enable()
-
-        count = 0
         while True:
-            count += 1
-            if count % 10000 == 0:
-                pr.print_stats()
+
             try:
 
                 # resolve event message length
-                event_message_length = await self._resolve_event_message_length()
+                event_message_length = self._resolve_event_message_length()
 
                 # resolve event message
-                event_message = await self._resolve_event(event_message_length)
+                event_message = self._resolve_event(event_message_length)
 
                 # instantiate event message
                 event = nuclio_sdk.Event.deserialize(event_message, kind=self._event_deserializer_kind)
@@ -198,7 +189,6 @@ class Wrapper(object):
 
     def _connect_to_processor(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.setblocking(False)
 
         for _ in range(timeout):
             try:
@@ -218,12 +208,12 @@ class Wrapper(object):
         self._processor_sock_wfile.write(body + '\n')
         self._processor_sock_wfile.flush()
 
-    async def _resolve_event_message_length(self):
+    def _resolve_event_message_length(self):
 
         # used for the first message, to determine the body size
         int_buf = bytearray(4)
 
-        should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
+        should_be_four = self._processor_sock.recv_into(int_buf, 4)
 
         # client disconnect
         if should_be_four != 4:
@@ -239,12 +229,12 @@ class Wrapper(object):
 
         return bytes_to_read
 
-    async def _resolve_event(self, event_bytes_length):
+    def _resolve_event(self, event_bytes_length):
 
         cumulative_bytes_read = 0
         while cumulative_bytes_read < event_bytes_length:
             bytes_to_read_now = event_bytes_length - cumulative_bytes_read
-            bytes_read = await self._loop.sock_recv(self._processor_sock, bytes_to_read_now)
+            bytes_read = self._processor_sock.recv(bytes_to_read_now)
 
             if not bytes_read:
                 raise WrapperFatalException('Client disconnected')
