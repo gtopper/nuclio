@@ -21,6 +21,7 @@ import socket
 import sys
 import time
 import traceback
+import select
 
 import msgpack
 import nuclio_sdk
@@ -215,7 +216,7 @@ class Wrapper(object):
         # used for the first message, to determine the body size
         int_buf = bytearray(4)
 
-        if self._is_entrypoint_coroutine:
+        if self._is_entrypoint_coroutine and not select.select([self._processor_sock], [], [], 0)[0]:
             should_be_four = await self._loop.run_in_executor(None, self._processor_sock.recv_into, int_buf, 4)
         else:
             should_be_four = self._processor_sock.recv_into(int_buf, 4)
