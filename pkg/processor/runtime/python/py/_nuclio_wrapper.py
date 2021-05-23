@@ -191,8 +191,6 @@ class Wrapper(object):
 
     def _connect_to_processor(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        if self._is_entrypoint_coroutine:
-            sock.setblocking(False)
 
         for _ in range(timeout):
             try:
@@ -218,11 +216,7 @@ class Wrapper(object):
         int_buf = bytearray(4)
 
         if self._is_entrypoint_coroutine:
-            try:
-                should_be_four = self._processor_sock.recv_into(int_buf, 4)
-            except BlockingIOError:
-                print('Got BlockingIOError, falling back on async recv.')
-                should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
+            should_be_four = await self._loop.run_in_executor(self._processor_sock.recv_into, int_buf, 4)
         else:
             should_be_four = self._processor_sock.recv_into(int_buf, 4)
 
