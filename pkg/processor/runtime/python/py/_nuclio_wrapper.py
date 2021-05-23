@@ -218,7 +218,10 @@ class Wrapper(object):
         int_buf = bytearray(4)
 
         if self._is_entrypoint_coroutine:
-            should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
+            try:
+                should_be_four = self._processor_sock.recv_into(int_buf, 4)
+            except BlockingIOError:
+                should_be_four = await self._loop.sock_recv_into(self._processor_sock, int_buf)
         else:
             should_be_four = self._processor_sock.recv_into(int_buf, 4)
 
